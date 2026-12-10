@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>見守る | StudyCamera</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👀</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <a href="./" class="brand">📚 StudyCamera</a>
+    <span id="status" class="status">準備中</span>
+  </header>
+
+  <main class="container">
+    <!-- 名前入力 -->
+    <section id="join" class="card setup" hidden>
+      <h1>勉強を見守る</h1>
+      <p>あなたの名前は配信している人の画面に表示されます。<br>「見てるよ」が一番の応援になります。</p>
+      <form id="join-form">
+        <label class="field">
+          <span>あなたの名前</span>
+          <input id="name-input" type="text" maxlength="20" placeholder="例: お母さん" autocomplete="nickname" required>
+        </label>
+        <button class="btn primary big" type="submit">👀 見守りをはじめる</button>
+      </form>
+    </section>
+
+    <!-- 視聴中 -->
+    <section id="watching" hidden>
+      <div id="stage" class="stage">
+        <video id="video" autoplay playsinline muted></video>
+        <div id="waiting" class="waiting">
+          <div class="spinner"></div>
+          <p id="waiting-text">接続中…</p>
+        </div>
+        <button id="tap-to-play" class="tap-to-play" hidden>▶ タップして再生</button>
+        <div class="stage-top">
+          <div id="live-badge" class="live-badge" hidden><span class="dot"></span>LIVE</div>
+          <div id="watching-badge" class="watching-badge" hidden>👀 <span id="viewer-count">0</span>人で見守り中</div>
+        </div>
+        <div id="away-badge" class="away-badge" hidden>📵 配信者が画面から離れています</div>
+        <div id="stage-timer" class="stage-timer" hidden></div>
+        <div id="reactions-layer" class="reactions-layer"></div>
+      </div>
+
+      <div class="reaction-bar" id="reaction-bar" aria-label="応援スタンプ"></div>
+
+      <div class="grid">
+        <div class="card">
+          <h2>📝 今日やること</h2>
+          <p id="goal" class="goal muted">（未設定）</p>
+          <div class="timer-meta">
+            <span>配信時間 <strong id="session-time">--:--</strong></span>
+            <span>🍅 <strong id="pomodoro-count">0</strong></span>
+          </div>
+        </div>
+        <div class="card">
+          <h2>👀 見守っている人</h2>
+          <p id="viewer-names" class="muted">-</p>
+          <button id="audio-btn" class="btn" hidden>🔊 音声を聞く</button>
+          <p id="mic-off" class="muted small">🔇 配信者のマイクはOFFです</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- エラー・終了 -->
+    <section id="message" class="card setup" hidden>
+      <h1 id="message-title"></h1>
+      <p id="message-text"></p>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR" crossorigin="anonymous"></script>
+  <script type="module" src="js/watch.js"></script>
+</body>
+</html>

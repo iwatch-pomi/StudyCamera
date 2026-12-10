@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>配信する | StudyCamera</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <a href="./" class="brand">📚 StudyCamera</a>
+    <span id="status" class="status">準備中</span>
+  </header>
+
+  <main class="container">
+    <!-- 配信前 -->
+    <section id="setup" class="card setup">
+      <h1>勉強配信をはじめる</h1>
+      <ul class="checklist">
+        <li>📷 カメラは机・手元・顔などが映る位置に置きましょう</li>
+        <li>🔇 音声は最初 <strong>OFF</strong>（あとで切り替えられます）</li>
+        <li>🔗 配信が始まったらURLを友だちや家族に送りましょう</li>
+        <li>📱 スマホは画面をつけたまま、このページを開いておいてください</li>
+      </ul>
+      <button id="start-btn" class="btn primary big">カメラを起動して配信開始</button>
+      <p id="setup-error" class="error" hidden></p>
+    </section>
+
+    <!-- 配信中 -->
+    <section id="live" hidden>
+      <div id="stage" class="stage">
+        <video id="preview" autoplay playsinline muted></video>
+        <div class="stage-top">
+          <div class="live-badge"><span class="dot"></span>LIVE</div>
+          <div id="watching-badge" class="watching-badge">👀 <span id="viewer-count">0</span>人が見ています</div>
+        </div>
+        <div id="stage-timer" class="stage-timer" hidden></div>
+        <div id="reactions-layer" class="reactions-layer"></div>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h2>🔗 見守りURL</h2>
+          <p class="muted small">このURLを知っている人だけが見られます。LINEなどで送ってください。</p>
+          <div class="url-row">
+            <input id="share-url" type="text" readonly aria-label="見守りURL">
+            <button id="copy-btn" class="btn">コピー</button>
+          </div>
+          <div class="btn-row">
+            <button id="share-btn" class="btn" hidden>📤 送る</button>
+            <button id="renew-btn" class="btn ghost small-btn">🔄 新しいURLを発行</button>
+          </div>
+          <p class="muted small">URLは次回の配信でもそのまま使えます。共有をやめたい時は「新しいURLを発行」すると古いURLは使えなくなります。</p>
+        </div>
+
+        <div class="card">
+          <h2>⏱ 勉強タイマー</h2>
+          <div class="timer-box">
+            <div id="timer-mode" class="timer-mode">タイマー未開始</div>
+            <div id="timer-remaining" class="timer-remaining">25:00</div>
+            <div class="btn-row center">
+              <button id="timer-start" class="btn primary">▶ 集中スタート</button>
+              <button id="timer-pause" class="btn" hidden>⏸ 一時停止</button>
+              <button id="timer-skip" class="btn ghost" hidden>⏭ 次へ</button>
+              <button id="timer-reset" class="btn ghost" hidden>↺ リセット</button>
+            </div>
+            <div class="timer-meta">
+              <span>配信時間 <strong id="session-time">00:00</strong></span>
+              <span>🍅 <strong id="pomodoro-count">0</strong></span>
+            </div>
+          </div>
+          <label class="field">
+            <span>今日やること（見ている人にも表示されます）</span>
+            <input id="goal-input" type="text" maxlength="60" placeholder="例: 数学の問題集 20ページまで">
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>👀 見ている人</h2>
+          <ul id="viewer-list" class="viewer-list"></ul>
+          <p id="no-viewers" class="muted">まだ誰もいません。URLを送ってみましょう。</p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="mic-btn" class="btn">🔇 マイクOFF</button>
+        <button id="camera-btn" class="btn" hidden>🔄 カメラ切替</button>
+        <button id="end-btn" class="btn danger">■ 配信を終了</button>
+      </div>
+    </section>
+
+    <!-- 配信終了 -->
+    <section id="ended" class="card setup" hidden>
+      <h1>おつかれさまでした！</h1>
+      <p class="summary">今日の配信時間 <strong id="summary-time">00:00</strong> ／ 🍅 <strong id="summary-pomodoros">0</strong></p>
+      <p class="muted">見守りURLは次回の配信でもそのまま使えます。</p>
+      <button id="restart-btn" class="btn primary big">もう一度配信する</button>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR" crossorigin="anonymous"></script>
+  <script type="module" src="js/broadcast.js"></script>
+</body>
+</html>
