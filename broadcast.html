@@ -7,7 +7,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>配信する | StudyCamera</title>
-  <link rel="stylesheet" href="css/style.css">
+  <meta name="studycam-version" content="3">
+  <link rel="stylesheet" href="css/style.css?v=3">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
 </head>
 <body>
@@ -27,6 +28,12 @@
         <li>📱 スマホは画面をつけたまま、このページを開いておいてください</li>
       </ul>
       <button id="start-btn" class="btn primary big">カメラを起動して配信開始</button>
+      <p id="setup-hint" class="hint" hidden>
+        カメラの起動に時間がかかっています。<br>
+        ・ブラウザに「カメラの使用を許可」の確認が出ていたら「許可」を押してください<br>
+        ・他のアプリ（Zoom など）や別のタブがカメラを使っていたら閉じてください<br>
+        ・それでも進まないときは、ブラウザを一度閉じて開き直すか、カメラをつなぎ直してください
+      </p>
       <p id="setup-error" class="error" hidden></p>
     </section>
 
@@ -113,7 +120,8 @@
     </section>
   </main>
 
+  <script src="js/boot.js?v=3"></script>
   <script src="vendor/peerjs-1.5.4.min.js"></script>
-  <script type="module" src="js/broadcast.js"></script>
+  <script type="module" src="js/broadcast.js?v=3"></script>
 </body>
 </html>

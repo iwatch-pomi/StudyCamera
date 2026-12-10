@@ -1,9 +1,28 @@
-import { ICE_SERVERS, FORCE_RELAY, PEER_SERVER } from './config.js';
+import { ICE_SERVERS, FORCE_RELAY, PEER_SERVER } from './config.js?v=3';
+
+// アプリのバージョン。ファイルを更新したら、HTMLの <meta name="studycam-version"> と
+// 各ファイルの読み込み先の ?v= もそろえて上げる（README「更新するとき」参照）。
+export const APP_VERSION = '3';
 
 // 他サイトの iframe に埋め込まれて操作させられる（クリックジャッキング）のを防ぐ
 if (window.top !== window.self) {
   document.documentElement.textContent = 'このページは埋め込み表示できません。';
   throw new Error('StudyCamera: framed');
+}
+
+// HTML とスクリプトのバージョンが食い違っている（更新直後に古いHTMLがキャッシュに残っている）場合は、
+// キャッシュを使わずに読み直す。そのまま動かすと、ボタンを押しても何も起きないなどの不具合になる。
+{
+  const htmlVersion = document.querySelector('meta[name="studycam-version"]')?.content;
+  if (htmlVersion !== APP_VERSION) {
+    const url = new URL(location.href);
+    if (url.searchParams.get('v') !== APP_VERSION) {
+      window.__studycamReloading = true;
+      url.searchParams.set('v', APP_VERSION);
+      location.replace(url.toString());
+    }
+    throw new Error(`StudyCamera: version mismatch (html ${htmlVersion}, script ${APP_VERSION})`);
+  }
 }
 
 // 応援スタンプとして送れる絵文字

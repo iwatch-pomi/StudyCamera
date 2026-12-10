@@ -3,12 +3,12 @@ import {
   peerOptions, watchUrl,
   formatDuration, sanitizeName, sanitizeText, toast, floatReaction, chime,
   timerRemaining,
-} from './common.js';
+} from './common.js?v=3';
 import {
   loadHostIdentity, hostPeerIdFor, keyFingerprint, displayCode,
   checkProof, signParts, verifyParts, randomNonce,
   waitForFingerprints, isBase64, isFingerprint, isPlainObject, createRateLimiter,
-} from './security.js';
+} from './security.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const GOAL_KEY = 'studycam.goal';
@@ -777,10 +777,31 @@ setInterval(() => {
 setInterval(broadcastState, 15_000);
 
 // ---------- 配信の開始・終了 ----------
+const START_LABEL = 'カメラを起動して配信開始';
+const CAMERA_HINT_MS = 8000;
+
 async function startLive() {
   const btn = $('start-btn');
+  if (btn.disabled) return;
   btn.disabled = true;
+  btn.textContent = '準備中…';
   $('setup-error').hidden = true;
+  $('setup-hint').hidden = true;
+  try {
+    await startLiveInner();
+  } catch (err) {
+    // 想定外のエラーでも「何も起きない」状態にしない
+    console.error(err);
+    stopCameraIfNotLive();
+    showSetupError(`配信を開始できませんでした（${err?.message || err}）。ページを再読み込みしてお試しください。`);
+  } finally {
+    btn.textContent = START_LABEL;
+    btn.disabled = false;
+    $('setup-hint').hidden = true;
+  }
+}
+
+async function startLiveInner() {
   if (typeof Peer === 'undefined') {
     showSetupError('通信ライブラリを読み込めませんでした。ページを再読み込みしてください。');
     return;
@@ -796,14 +817,20 @@ async function startLive() {
     showSetupError('暗号鍵を準備できませんでした。ブラウザを最新にしてお試しください。');
     return;
   }
+
+  $('start-btn').textContent = 'カメラを起動中…';
+  // カメラの起動が終わらないとき（許可の確認待ち・他のアプリが使用中など）は案内を出す
+  const hintTimer = setTimeout(() => { $('setup-hint').hidden = false; }, CAMERA_HINT_MS);
   try {
     localStream = await openCamera();
   } catch (err) {
     console.error(err);
     showSetupError(err.name === 'NotAllowedError'
       ? 'カメラの使用が許可されませんでした。ブラウザの設定でカメラを許可してから、もう一度お試しください。'
-      : `カメラを起動できませんでした（${err.name}）。他のアプリがカメラを使っていないか確認してください。`);
+      : `カメラを起動できませんでした（${err.name}）。他のアプリやタブがカメラを使っていないか確認し、ブラウザを開き直すかカメラをつなぎ直してください。`);
     return;
+  } finally {
+    clearTimeout(hintTimer);
   }
 
   live = true;
@@ -822,13 +849,17 @@ async function startLive() {
   requestWakeLock();
   if (!identity.persisted) toast('このブラウザではURLを保存できないため、次回は新しいURLになります', 6000);
   startPeer();
-  btn.disabled = false;
+}
+
+function stopCameraIfNotLive() {
+  if (live) return;
+  for (const t of localStream?.getTracks() ?? []) t.stop();
+  localStream = null;
 }
 
 function showSetupError(text) {
   $('setup-error').textContent = text;
   $('setup-error').hidden = false;
-  $('start-btn').disabled = false;
 }
 
 async function endLive() {
@@ -940,3 +971,4 @@ window.addEventListener('pagehide', () => {
 localStorage.removeItem('studycam.roomId');
 renderTimer();
 setStatus('準備中');
+window.__studycamReady = true;

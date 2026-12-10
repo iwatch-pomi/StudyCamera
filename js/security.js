@@ -71,7 +71,12 @@ function transcript(parts) {
 // ページのスクリプトからも鍵の中身は読み出せない。
 function openDb() {
   return new Promise((resolve, reject) => {
+    // まれに応答しないままになるブラウザがあるので、待ちすぎないようにする
+    const timer = setTimeout(() => reject(new Error('IndexedDB timeout')), 5000);
     const req = indexedDB.open('studycamera', 1);
+    req.onblocked = () => reject(new Error('IndexedDB blocked'));
+    req.addEventListener('success', () => clearTimeout(timer));
+    req.addEventListener('error', () => clearTimeout(timer));
     req.onupgradeneeded = () => req.result.createObjectStore('keys');
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

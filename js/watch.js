@@ -3,12 +3,12 @@ import {
   isValidRoomId, peerOptions,
   formatDuration, sanitizeName, sanitizeText, toast, floatReaction,
   localizeTimer, timerRemaining,
-} from './common.js';
+} from './common.js?v=3';
 import {
   loadViewerIdentity, hostPeerIdFor, roomIdFromSpki, displayCode,
   makeProof, signParts, verifyParts, randomNonce,
   waitForFingerprints, isBase64, isFingerprint, isPlainObject, createRateLimiter,
-} from './security.js';
+} from './security.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const NAME_KEY = 'studycam.viewerName';
@@ -534,4 +534,4 @@ window.addEventListener('pagehide', () => {
   peer?.destroy();
 });
 
-init();
+init().finally(() => { window.__studycamReady = true; });
