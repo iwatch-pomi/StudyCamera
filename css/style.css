@@ -354,6 +354,7 @@ input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: 1px
   gap: 8px;
   z-index: 100;
   max-width: calc(100vw - 32px);
+  pointer-events: none; /* 下のボタンを押せるように */
 }
 .toast {
   background: #222c44f2;
@@ -372,3 +373,41 @@ input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: 1px
   .timer-remaining { font-size: 2.4rem; }
   .controls .btn { flex: 1 1 auto; }
 }
+
+/* ---------- 見守りリクエスト・確認コード ---------- */
+.requests {
+  border: 2px solid var(--accent);
+  margin-bottom: 12px;
+  animation: toast-in 0.25s ease-out;
+}
+.request-list { list-style: none; padding: 0; margin: 0; }
+.request-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid #ffffff14;
+}
+.request-list .btn-row { margin-top: 0; }
+.remember { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+.code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  color: var(--muted);
+  background: #0c111b;
+  border-radius: 6px;
+  padding: 1px 6px;
+  margin-left: 4px;
+}
+.viewer-list li .code { margin-left: auto; }
+.my-code { margin-top: 12px; }
+.my-code strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.4rem;
+  color: var(--accent);
+  letter-spacing: 0.08em;
+}
+.trusted-box { margin-top: 12px; padding-top: 8px; border-top: 1px dashed #ffffff14; }
+#message-text { white-space: pre-line; }

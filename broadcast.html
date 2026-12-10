@@ -2,6 +2,8 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src https://0.peerjs.com wss://0.peerjs.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>配信する | StudyCamera</title>
@@ -40,6 +42,12 @@
         <div id="reactions-layer" class="reactions-layer"></div>
       </div>
 
+      <div id="requests" class="card requests" hidden>
+        <h2>🔔 見守りリクエスト</h2>
+        <p class="muted small">許可した人にだけ映像が届きます。知らない名前や、確認コードが相手の画面と違う場合は「拒否」してください。</p>
+        <ul id="request-list" class="request-list"></ul>
+      </div>
+
       <div class="grid">
         <div class="card">
           <h2>🔗 見守りURL</h2>
@@ -52,7 +60,8 @@
             <button id="share-btn" class="btn" hidden>📤 送る</button>
             <button id="renew-btn" class="btn ghost small-btn">🔄 新しいURLを発行</button>
           </div>
-          <p class="muted small">URLは次回の配信でもそのまま使えます。共有をやめたい時は「新しいURLを発行」すると古いURLは使えなくなります。</p>
+          <p class="muted small">URLを開いた人は、あなたが<strong>許可するまで映像を見られません</strong>。URLは次回の配信でもそのまま使えます。共有をやめたい時は「新しいURLを発行」すると古いURLは使えなくなります。</p>
+          <p class="muted small">⚠️ P2P通信のため、URLを開いた人にはあなたのIPアドレス（おおよその地域・回線会社がわかる情報）が伝わります。URLは信頼できる人にだけ送ってください。</p>
         </div>
 
         <div class="card">
@@ -81,6 +90,10 @@
           <h2>👀 見ている人</h2>
           <ul id="viewer-list" class="viewer-list"></ul>
           <p id="no-viewers" class="muted">まだ誰もいません。URLを送ってみましょう。</p>
+          <div id="trusted-box" class="trusted-box" hidden>
+            <p class="muted small">自動で許可する人: <span id="trusted-names"></span></p>
+            <button id="trusted-clear" class="btn ghost tiny">自動許可をすべて解除</button>
+          </div>
         </div>
       </div>
 
@@ -100,7 +113,7 @@
     </section>
   </main>
 
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR" crossorigin="anonymous"></script>
+  <script src="vendor/peerjs-1.5.4.min.js"></script>
   <script type="module" src="js/broadcast.js"></script>
 </body>
 </html>

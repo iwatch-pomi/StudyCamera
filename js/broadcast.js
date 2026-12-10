@@ -1,19 +1,31 @@
 import {
   REACTIONS, FOCUS_MIN, BREAK_MIN, MODE_LABEL,
-  generateRoomId, isValidRoomId, hostPeerId, peerOptions, watchUrl,
+  peerOptions, watchUrl,
   formatDuration, sanitizeName, sanitizeText, toast, floatReaction, chime,
   timerRemaining,
 } from './common.js';
+import {
+  loadHostIdentity, hostPeerIdFor, keyFingerprint, displayCode,
+  checkProof, signParts, verifyParts, randomNonce,
+  waitForFingerprints, isBase64, isFingerprint, isPlainObject, createRateLimiter,
+} from './security.js';
 
 const $ = (id) => document.getElementById(id);
-const ROOM_KEY = 'studycam.roomId';
 const GOAL_KEY = 'studycam.goal';
 const REACTION_INTERVAL_MS = 700;
 
+// 同時接続の上限（大量接続による負荷・嫌がらせ対策）
+const MAX_CONNECTIONS = 20;
+const MAX_PENDING = 5;
+const MAX_APPROVED = 8;
+const HANDSHAKE_TIMEOUT_MS = 20_000;
+
 // ---------- 状態 ----------
-let roomId = loadRoomId();
+let identity = null;       // { privateKey, spki, roomId, persisted }
+let myPeerId = '';
 let peer = null;
 let peerGen = 0;           // 古い Peer のイベントを無視するための世代番号
+let idTakenCount = 0;
 let localStream = null;
 let facing = 'user';
 let micOn = false;
@@ -22,8 +34,12 @@ let live = false;
 let wakeLock = null;
 let sessionStartedAt = 0;
 let goal = localStorage.getItem(GOAL_KEY) || '';
-/** @type {Map<string, {name: string, conn: any, call: any, lastReaction: number}>} */
-const viewers = new Map();
+
+/**
+ * 接続中の相手（視聴者）。キーは PeerJS の peer ID。
+ * stage: hello（証明待ち）→ join（名乗り待ち）→ pending（承認待ち）→ approved（視聴中）
+ */
+const entries = new Map();
 
 const timer = {
   mode: 'idle',            // idle | focus | break
@@ -34,12 +50,65 @@ const timer = {
   pomodoros: 0,
 };
 
-function loadRoomId() {
-  const saved = localStorage.getItem(ROOM_KEY);
-  if (isValidRoomId(saved)) return saved;
-  const id = generateRoomId();
-  localStorage.setItem(ROOM_KEY, id);
-  return id;
+// ---------- 許可リスト ----------
+// trusted: 「次回から自動で許可」した視聴者の鍵（このブラウザに保存、URLごと）
+// session: この配信で許可/拒否した視聴者（再読み込みしても配信を終えるまで有効）
+const trustedKey = () => `studycam.trusted.${identity.roomId}`;
+const sessionKey = (kind) => `studycam.${kind}.${identity.roomId}`;
+
+function readJson(storage, key, fallback) {
+  try {
+    const v = JSON.parse(storage.getItem(key));
+    return v ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function getTrusted() {
+  const list = readJson(localStorage, trustedKey(), []);
+  return Array.isArray(list) ? list.filter((x) => typeof x?.fp === 'string') : [];
+}
+
+function setTrusted(list) {
+  localStorage.setItem(trustedKey(), JSON.stringify(list.slice(-50)));
+  renderTrusted();
+}
+
+function isTrusted(fp) {
+  return getTrusted().some((x) => x.fp === fp);
+}
+
+function addTrusted(fp, name) {
+  setTrusted([...getTrusted().filter((x) => x.fp !== fp), { fp, name }]);
+}
+
+function removeTrusted(fp) {
+  setTrusted(getTrusted().filter((x) => x.fp !== fp));
+}
+
+function sessionSet(kind) {
+  const list = readJson(sessionStorage, sessionKey(kind), []);
+  return new Set(Array.isArray(list) ? list : []);
+}
+
+function sessionAdd(kind, fp) {
+  const set = sessionSet(kind);
+  set.add(fp);
+  sessionStorage.setItem(sessionKey(kind), JSON.stringify([...set]));
+}
+
+function sessionDelete(kind, fp) {
+  const set = sessionSet(kind);
+  set.delete(fp);
+  sessionStorage.setItem(sessionKey(kind), JSON.stringify([...set]));
+}
+
+function clearSession() {
+  if (!identity) return;
+  sessionStorage.removeItem(sessionKey('approved'));
+  sessionStorage.removeItem(sessionKey('blocked'));
+  sessionStorage.removeItem(sessionKey('suspicious'));
 }
 
 // ---------- 画面表示 ----------
@@ -53,31 +122,85 @@ function show(section) {
   for (const id of ['setup', 'live', 'ended']) $(id).hidden = id !== section;
 }
 
+const approved = () => [...entries.values()].filter((e) => e.stage === 'approved');
+const pending = () => [...entries.values()].filter((e) => e.stage === 'pending');
+
 function renderShareUrl() {
-  $('share-url').value = watchUrl(roomId);
+  $('share-url').value = watchUrl(identity.roomId);
 }
 
 function renderViewers() {
   const list = $('viewer-list');
   list.replaceChildren();
-  for (const [id, v] of viewers) {
+  const viewers = approved();
+  for (const e of viewers) {
     const li = document.createElement('li');
     const name = document.createElement('span');
-    name.textContent = `👤 ${v.name}`;
+    name.textContent = `👤 ${e.name}`;
+    const code = document.createElement('span');
+    code.className = 'code';
+    code.textContent = e.code;
     const kick = document.createElement('button');
     kick.className = 'btn ghost tiny';
     kick.textContent = '退出させる';
-    kick.title = 'この人の視聴を終了します（完全に締め出すには「新しいURLを発行」してください）';
-    kick.addEventListener('click', () => kickViewer(id));
-    li.append(name, kick);
+    kick.title = 'この人の視聴を終了し、この配信中は入れなくします（自動許可も解除されます）';
+    kick.addEventListener('click', () => kick_(e));
+    li.append(name, code, kick);
     list.append(li);
   }
-  $('no-viewers').hidden = viewers.size > 0;
-  $('viewer-count').textContent = String(viewers.size);
-  $('watching-badge').classList.toggle('active', viewers.size > 0);
-  document.title = viewers.size > 0
-    ? `🔴 ${viewers.size}人が見ています | StudyCamera`
-    : '🔴 配信中 | StudyCamera';
+  $('no-viewers').hidden = viewers.length > 0;
+  $('viewer-count').textContent = String(viewers.length);
+  $('watching-badge').classList.toggle('active', viewers.length > 0);
+  const waiting = pending().length;
+  document.title = waiting > 0
+    ? `🔔 リクエスト${waiting}件 | StudyCamera`
+    : viewers.length > 0 ? `🔴 ${viewers.length}人が見ています | StudyCamera` : '🔴 配信中 | StudyCamera';
+}
+
+function renderRequests() {
+  const list = $('request-list');
+  list.replaceChildren();
+  const reqs = pending();
+  for (const e of reqs) {
+    const li = document.createElement('li');
+    const info = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = e.name;
+    const code = document.createElement('span');
+    code.className = 'code';
+    code.textContent = `確認コード ${e.code}`;
+    info.append(name, ' ', code);
+
+    const remember = document.createElement('label');
+    remember.className = 'remember small';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    remember.append(cb, ' 次回から自動で許可');
+
+    const actions = document.createElement('div');
+    actions.className = 'btn-row';
+    const ok = document.createElement('button');
+    ok.className = 'btn primary';
+    ok.textContent = '許可';
+    ok.addEventListener('click', () => approve(e, { remember: cb.checked }));
+    const ng = document.createElement('button');
+    ng.className = 'btn danger';
+    ng.textContent = '拒否';
+    ng.addEventListener('click', () => deny(e));
+    actions.append(ok, ng);
+
+    li.append(info, remember, actions);
+    list.append(li);
+  }
+  $('requests').hidden = reqs.length === 0;
+  renderViewers();
+}
+
+function renderTrusted() {
+  if (!identity) return;
+  const list = getTrusted();
+  $('trusted-box').hidden = list.length === 0;
+  $('trusted-names').textContent = list.map((x) => x.name).join('、');
 }
 
 function renderMic() {
@@ -119,23 +242,24 @@ function timerSnapshot() {
   };
 }
 
-function send(v, msg) {
+function send(e, msg) {
   try {
-    if (v.conn.open) v.conn.send(msg);
+    if (e.conn.open) e.conn.send(msg);
   } catch (err) {
     console.warn('send failed', err);
   }
 }
 
+/** 許可済みの視聴者にだけ送る */
 function broadcast(msg) {
-  for (const v of viewers.values()) send(v, msg);
+  for (const e of approved()) send(e, msg);
 }
 
 function broadcastState() {
   if (!live) return;
   broadcast({
     type: 'state',
-    viewers: [...viewers.values()].map((v) => v.name),
+    viewers: approved().map((e) => e.name),
     timer: timerSnapshot(),
     micOn,
     goal,
@@ -144,16 +268,19 @@ function broadcastState() {
 }
 
 // ---------- PeerJS ----------
-function startPeer() {
+async function startPeer() {
   const gen = ++peerGen;
   const isCurrent = () => gen === peerGen && live;
   setStatus('サーバーに接続中…', 'warn');
+  myPeerId = await hostPeerIdFor(identity.roomId);
+  if (!isCurrent()) return;
 
-  const p = new Peer(hostPeerId(roomId), peerOptions());
+  const p = new Peer(myPeerId, peerOptions());
   peer = p;
 
   p.on('open', () => {
     if (!isCurrent()) return;
+    idTakenCount = 0;
     setStatus('● 配信中', 'ok');
   });
 
@@ -161,6 +288,9 @@ function startPeer() {
     if (!isCurrent()) return conn.close();
     handleConnection(conn);
   });
+
+  // 配信者は映像を受け取らない
+  p.on('call', (call) => call.close());
 
   p.on('disconnected', () => {
     if (!isCurrent() || p.destroyed) return;
@@ -179,7 +309,10 @@ function startPeer() {
         return; // 退出済みの視聴者への発信など。無視してよい
       case 'unavailable-id':
         // リロード直後は前の接続がサーバーに数秒残る。別タブで配信中の場合もここに来る。
-        setStatus('前の接続が残っています。再試行中…（別のタブで配信していたら閉じてください）', 'warn');
+        idTakenCount += 1;
+        setStatus(idTakenCount < 6
+          ? '前の接続が残っています。再試行中…（別のタブで配信していたら閉じてください）'
+          : 'このURLが別の場所で使われています。別のタブで配信していなければ「新しいURLを発行」してください', 'warn');
         restartPeerLater(4000);
         return;
       case 'network':
@@ -207,75 +340,283 @@ function restartPeerLater(ms) {
 }
 
 function handleConnection(conn) {
+  // JSON 以外の形式（バイナリ）は受け付けない。上限を超える接続も断る。
+  if (conn.serialization !== 'json' || entries.size >= MAX_CONNECTIONS) {
+    conn.close();
+    return;
+  }
+  const old = entries.get(conn.peer);
+  if (old) dropEntry(old, { quiet: true });
+
+  const e = {
+    id: conn.peer,
+    conn,
+    stage: 'hello',
+    busy: false,
+    name: '',
+    fp: '',
+    code: '',
+    nonceV: '',
+    nonceH: '',
+    fps: null,
+    call: null,
+    senders: {},
+    hostMediaRemote: null,
+    viewerMediaFp: null,
+    mediaVerified: false,
+    lastReaction: 0,
+    allow: createRateLimiter(30, 5000),
+  };
+  entries.set(conn.peer, e);
+
+  // 一定時間内に本人確認が終わらない接続は切る
+  e.handshakeTimer = setTimeout(() => {
+    if (e.stage === 'hello' || e.stage === 'join') dropEntry(e, { quiet: true });
+  }, HANDSHAKE_TIMEOUT_MS);
+
   conn.on('data', (msg) => {
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'hello') onHello(conn, msg);
-    else if (msg.type === 'reaction') onReaction(conn.peer, msg);
+    onMessage(e, msg).catch((err) => {
+      console.warn('message handling failed', err);
+      dropEntry(e, { quiet: true });
+    });
   });
-  conn.on('close', () => removeViewer(conn.peer));
+  conn.on('close', () => dropEntry(e));
   conn.on('error', (err) => {
     console.warn('conn error', err);
-    removeViewer(conn.peer);
+    dropEntry(e);
   });
 }
 
-function onHello(conn, msg) {
-  if (viewers.has(conn.peer)) return;
-  const name = sanitizeName(msg.name);
-  const v = { name, conn, call: null, lastReaction: 0 };
-  viewers.set(conn.peer, v);
-  callViewer(conn.peer, v);
-  toast(`👀 ${name} が見に来ました`);
-  renderViewers();
+async function onMessage(e, msg) {
+  if (entries.get(e.id) !== e) return;
+  if (!e.allow()) {
+    console.warn('rate limit exceeded', e.id);
+    dropEntry(e, { quiet: true });
+    return;
+  }
+  if (!isPlainObject(msg) || typeof msg.type !== 'string') {
+    dropEntry(e, { quiet: true });
+    return;
+  }
+  if (e.busy) return; // 検証中に届いたメッセージは捨てる
+
+  switch (e.stage) {
+    case 'hello':
+      if (msg.type !== 'hello') return dropEntry(e, { quiet: true });
+      e.busy = true;
+      try { await onHello(e, msg); } finally { e.busy = false; }
+      return;
+    case 'join':
+      if (msg.type !== 'join') return dropEntry(e, { quiet: true });
+      e.busy = true;
+      try { await onJoin(e, msg); } finally { e.busy = false; }
+      return;
+    case 'pending':
+      return; // 許可されるまでは何も受け付けない
+    case 'approved':
+      if (msg.type === 'reaction') onReaction(e, msg);
+      else if (msg.type === 'media-fp') onViewerMediaFp(e, msg);
+      return;
+    default:
+  }
+}
+
+/** 1. 視聴者が「ルームIDを知っている」ことを確認し、配信者の署名を返す */
+async function onHello(e, msg) {
+  if (!isBase64(msg.nonce, 64) || !isBase64(msg.proof, 100)) return dropEntry(e, { quiet: true });
+  e.fps = await waitForFingerprints(e.conn.peerConnection, 5000);
+  // 視聴者から見た「自分側/相手側」は、配信者から見ると逆になる
+  const ok = await checkProof(identity.roomId,
+    ['hello', msg.nonce, e.fps.remote, e.fps.local, e.id, myPeerId], msg.proof);
+  if (!ok) {
+    console.warn('invalid proof from', e.id);
+    return dropEntry(e, { quiet: true });
+  }
+  e.nonceV = msg.nonce;
+  e.nonceH = randomNonce();
+  const sig = await signParts(identity.privateKey,
+    ['auth', e.nonceV, e.nonceH, e.fps.local, e.fps.remote, myPeerId, e.id]);
+  e.stage = 'join';
+  send(e, { type: 'auth', spki: identity.spki, nonce: e.nonceH, sig });
+}
+
+/** 2. 視聴者の名前と鍵を受け取り、許可・承認待ちを決める */
+async function onJoin(e, msg) {
+  if (typeof msg.name !== 'string' || msg.name.length > 100 || !isBase64(msg.key, 200)) {
+    return dropEntry(e, { quiet: true });
+  }
+  const ok = await verifyParts(msg.key,
+    ['join', e.nonceH, e.nonceV, e.fps.remote, e.fps.local, msg.name], msg.sig);
+  if (!ok) {
+    console.warn('invalid join signature from', e.id);
+    return dropEntry(e, { quiet: true });
+  }
+  clearTimeout(e.handshakeTimer);
+  e.name = sanitizeName(msg.name);
+  e.fp = await keyFingerprint(msg.key);
+  e.code = displayCode(e.fp);
+
+  // 同じ人の古い接続が残っていたら片付ける
+  for (const other of entries.values()) {
+    if (other !== e && other.fp === e.fp) dropEntry(other, { quiet: true });
+  }
+
+  if (sessionSet('suspicious').has(e.fp)) {
+    send(e, { type: 'security' });
+    setTimeout(() => dropEntry(e, { quiet: true }), 300);
+    return;
+  }
+  if (sessionSet('blocked').has(e.fp)) {
+    send(e, { type: 'denied' });
+    setTimeout(() => dropEntry(e, { quiet: true }), 300);
+    return;
+  }
+  if (isTrusted(e.fp) || sessionSet('approved').has(e.fp)) {
+    approve(e, { silent: true });
+    return;
+  }
+  if (pending().length >= MAX_PENDING) {
+    send(e, { type: 'busy' });
+    setTimeout(() => dropEntry(e, { quiet: true }), 300);
+    return;
+  }
+  e.stage = 'pending';
+  send(e, { type: 'pending' });
+  renderRequests();
+  toast(`🔔 ${e.name} が見守りをリクエストしています`);
+  chime();
+}
+
+function approve(e, { remember = false, silent = false } = {}) {
+  if (entries.get(e.id) !== e || !live) return;
+  if (approved().length >= MAX_APPROVED) {
+    send(e, { type: 'full' });
+    toast(`見守りは${MAX_APPROVED}人までです`);
+    setTimeout(() => dropEntry(e, { quiet: true }), 300);
+    renderRequests();
+    return;
+  }
+  e.stage = 'approved';
+  sessionAdd('approved', e.fp);
+  if (remember) addTrusted(e.fp, e.name);
+  send(e, { type: 'approved' });
+  startCall(e);
+  toast(silent ? `👀 ${e.name} が見に来ました` : `✅ ${e.name} を許可しました`);
+  renderRequests();
   broadcastState();
 }
 
-function callViewer(id, v) {
-  const call = peer.call(id, localStream);
+function deny(e) {
+  sessionAdd('blocked', e.fp);
+  send(e, { type: 'denied' });
+  setTimeout(() => dropEntry(e, { quiet: true }), 300);
+  e.stage = 'closing';
+  renderRequests();
+}
+
+function kick_(e) {
+  sessionAdd('blocked', e.fp);
+  sessionDelete('approved', e.fp);
+  removeTrusted(e.fp);
+  send(e, { type: 'kicked' });
+  e.stage = 'closing';
+  setTimeout(() => dropEntry(e, { quiet: true }), 300);
+  toast(`${e.name} を退出させました（この配信中は入れません）`);
+  renderRequests();
+  broadcastState();
+}
+
+/** 3. 映像を送る。フィンガープリントを照合できるまでは映像・音声トラックを空にしておく */
+function startCall(e) {
+  const call = peer.call(e.id, localStream);
   if (!call) return;
-  v.call = call;
+  e.call = call;
+  const pc = call.peerConnection;
+  for (const sender of pc.getSenders()) {
+    if (sender.track) {
+      e.senders[sender.track.kind] = sender;
+      sender.replaceTrack(null);
+    }
+  }
   call.on('error', (err) => console.warn('call error', err));
   call.on('close', () => {
-    if (v.call === call) v.call = null;
+    if (e.call === call) {
+      e.call = null;
+      e.mediaVerified = false;
+    }
+  });
+  waitForFingerprints(pc, 30_000).then((fps) => {
+    if (e.call !== call) return;
+    e.hostMediaRemote = fps.remote;
+    send(e, { type: 'media-fp', fp: fps.local });
+    tryEnableMedia(e);
+  }).catch(() => {
+    if (e.call === call) dropEntry(e, { quiet: true });
   });
 }
 
-function onReaction(id, msg) {
-  const v = viewers.get(id);
-  if (!v || !REACTIONS.includes(msg.emoji)) return;
+function onViewerMediaFp(e, msg) {
+  if (!isFingerprint(msg.fp) || e.viewerMediaFp) return;
+  e.viewerMediaFp = msg.fp;
+  tryEnableMedia(e);
+}
+
+function tryEnableMedia(e) {
+  if (!e.viewerMediaFp || !e.hostMediaRemote || e.mediaVerified) return;
+  if (e.viewerMediaFp !== e.hostMediaRemote) {
+    console.warn('media fingerprint mismatch', e.id);
+    // この配信中は同じ相手に映像を送らない（再接続のたびに繰り返さないように）
+    sessionAdd('suspicious', e.fp);
+    sessionDelete('approved', e.fp);
+    toast(`⚠️ 通信が横取りされている可能性があるため、${e.name} への配信を止めました`, 8000);
+    send(e, { type: 'security' });
+    e.stage = 'closing';
+    setTimeout(() => dropEntry(e, { quiet: true }), 300);
+    renderRequests();
+    broadcastState();
+    return;
+  }
+  e.mediaVerified = true;
+  for (const [kind, sender] of Object.entries(e.senders)) {
+    sender.replaceTrack(currentTrack(kind)).catch((err) => console.warn(err));
+  }
+}
+
+function currentTrack(kind) {
+  return localStream?.getTracks().find((t) => t.kind === kind) ?? null;
+}
+
+function onReaction(e, msg) {
+  if (!REACTIONS.includes(msg.emoji)) return;
   const now = Date.now();
-  if (now - v.lastReaction < REACTION_INTERVAL_MS) return;
-  v.lastReaction = now;
-  floatReaction($('reactions-layer'), msg.emoji, v.name);
-  broadcast({ type: 'reaction', emoji: msg.emoji, name: v.name });
+  if (now - e.lastReaction < REACTION_INTERVAL_MS) return;
+  e.lastReaction = now;
+  floatReaction($('reactions-layer'), msg.emoji, e.name);
+  broadcast({ type: 'reaction', emoji: msg.emoji, name: e.name });
 }
 
-function removeViewer(id, { quiet = false } = {}) {
-  const v = viewers.get(id);
-  if (!v) return;
-  viewers.delete(id);
-  try { v.call?.close(); } catch { /* noop */ }
-  try { v.conn.close(); } catch { /* noop */ }
-  if (!quiet && live) toast(`👋 ${v.name} が退出しました`);
-  renderViewers();
-  broadcastState();
+function dropEntry(e, { quiet = false } = {}) {
+  if (entries.get(e.id) !== e) return;
+  entries.delete(e.id);
+  clearTimeout(e.handshakeTimer);
+  const wasApproved = e.stage === 'approved';
+  e.stage = 'closed';
+  try { e.call?.close(); } catch { /* noop */ }
+  try { e.conn.close(); } catch { /* noop */ }
+  if (!quiet && live && wasApproved) toast(`👋 ${e.name} が退出しました`);
+  renderRequests();
+  if (wasApproved) broadcastState();
 }
 
-function kickViewer(id) {
-  const v = viewers.get(id);
-  if (!v) return;
-  send(v, { type: 'kicked' });
-  setTimeout(() => removeViewer(id, { quiet: true }), 300);
-  toast(`${v.name} を退出させました`);
-}
-
-function closeAllViewers(msg) {
-  broadcast(msg);
-  const ids = [...viewers.keys()];
+function closeAll(msg) {
+  for (const e of entries.values()) {
+    if (e.stage === 'approved' || e.stage === 'pending') send(e, msg);
+  }
+  const all = [...entries.values()];
   return new Promise((resolve) => {
     // メッセージが届くよう少し待ってから切断する
     setTimeout(() => {
-      for (const id of ids) removeViewer(id, { quiet: true });
+      for (const e of all) dropEntry(e, { quiet: true });
       resolve();
     }, 300);
   });
@@ -325,9 +666,8 @@ async function switchCamera() {
     const s = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(next) });
     const newTrack = s.getVideoTracks()[0];
     const oldTrack = localStream.getVideoTracks()[0];
-    for (const v of viewers.values()) {
-      const sender = v.call?.peerConnection?.getSenders().find((x) => x.track?.kind === 'video');
-      await sender?.replaceTrack(newTrack);
+    for (const e of approved()) {
+      if (e.mediaVerified) await e.senders.video?.replaceTrack(newTrack);
     }
     if (oldTrack) {
       localStream.removeTrack(oldTrack);
@@ -442,11 +782,18 @@ async function startLive() {
   btn.disabled = true;
   $('setup-error').hidden = true;
   if (typeof Peer === 'undefined') {
-    showSetupError('通信ライブラリを読み込めませんでした。ネットワークを確認して再読み込みしてください。');
+    showSetupError('通信ライブラリを読み込めませんでした。ページを再読み込みしてください。');
     return;
   }
-  if (!navigator.mediaDevices?.getUserMedia) {
-    showSetupError('このブラウザではカメラを使えません。HTTPSのページで、最新のChrome / Safari / Edge から開いてください。');
+  if (!window.isSecureContext || !crypto?.subtle || !navigator.mediaDevices?.getUserMedia) {
+    showSetupError('このブラウザではカメラや暗号化機能を使えません。HTTPSのページで、最新のChrome / Safari / Edge から開いてください。');
+    return;
+  }
+  try {
+    identity ??= await loadHostIdentity();
+  } catch (err) {
+    console.error(err);
+    showSetupError('暗号鍵を準備できませんでした。ブラウザを最新にしてお試しください。');
     return;
   }
   try {
@@ -468,10 +815,12 @@ async function startLive() {
   setupTracks();
   renderMic();
   renderShareUrl();
-  renderViewers();
+  renderRequests();
+  renderTrusted();
   show('live');
   updateCameraButton();
   requestWakeLock();
+  if (!identity.persisted) toast('このブラウザではURLを保存できないため、次回は新しいURLになります', 6000);
   startPeer();
   btn.disabled = false;
 }
@@ -484,7 +833,7 @@ function showSetupError(text) {
 
 async function endLive() {
   if (!confirm('配信を終了しますか？')) return;
-  await closeAllViewers({ type: 'ended' });
+  await closeAll({ type: 'ended' });
   live = false;
   peerGen++;
   peer?.destroy();
@@ -494,6 +843,7 @@ async function endLive() {
   $('preview').srcObject = null;
   try { await wakeLock?.release(); } catch { /* noop */ }
   wakeLock = null;
+  clearSession();
   $('summary-time').textContent = formatDuration(Date.now() - sessionStartedAt);
   $('summary-pomodoros').textContent = String(timer.pomodoros);
   setStatus('配信終了');
@@ -503,12 +853,15 @@ async function endLive() {
 
 async function renewUrl() {
   if (!confirm('新しいURLを発行しますか？\n今のURLは使えなくなり、見ている人の接続も切れます。新しいURLを送り直してください。')) return;
-  await closeAllViewers({ type: 'ended', reason: 'renewed' });
+  await closeAll({ type: 'ended', reason: 'renewed' });
   peerGen++;
   peer?.destroy();
-  roomId = generateRoomId();
-  localStorage.setItem(ROOM_KEY, roomId);
+  localStorage.removeItem(trustedKey());
+  clearSession();
+  identity = await loadHostIdentity({ fresh: true });
   renderShareUrl();
+  renderTrusted();
+  idTakenCount = 0;
   startPeer();
   toast('新しいURLを発行しました');
 }
@@ -549,11 +902,15 @@ $('mic-btn').addEventListener('click', toggleMic);
 $('camera-btn').addEventListener('click', switchCamera);
 $('copy-btn').addEventListener('click', copyUrl);
 $('renew-btn').addEventListener('click', renewUrl);
-$('share-url').addEventListener('focus', (e) => e.target.select());
+$('share-url').addEventListener('focus', (ev) => ev.target.select());
 $('timer-start').addEventListener('click', timerStart);
 $('timer-pause').addEventListener('click', timerPause);
 $('timer-reset').addEventListener('click', timerReset);
 $('timer-skip').addEventListener('click', () => finishPhase({ skipped: true }));
+$('trusted-clear').addEventListener('click', () => {
+  if (!confirm('自動許可をすべて解除しますか？（次回から全員、許可が必要になります）')) return;
+  setTrusted([]);
+});
 
 const goalInput = $('goal-input');
 goalInput.value = goal;
@@ -570,14 +927,16 @@ goalInput.addEventListener('input', () => {
 if (navigator.share) $('share-btn').hidden = false;
 $('share-btn').addEventListener('click', shareUrl);
 
-window.addEventListener('beforeunload', (e) => {
+window.addEventListener('beforeunload', (ev) => {
   if (!live) return;
-  e.preventDefault();
-  e.returnValue = '';
+  ev.preventDefault();
+  ev.returnValue = '';
 });
 window.addEventListener('pagehide', () => {
   if (live) broadcast({ type: 'ended' });
 });
 
+// 旧バージョンで保存していたルームIDは使わない
+localStorage.removeItem('studycam.roomId');
 renderTimer();
 setStatus('準備中');

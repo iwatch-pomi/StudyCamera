@@ -2,6 +2,8 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>StudyCamera — 見守られて集中する勉強配信</title>
   <meta name="description" content="カメラで勉強している様子を、URLを送った友だちや家族だけに配信。見られている意識で集中できます。">
@@ -24,8 +26,8 @@
     <section class="features">
       <div class="card feature">
         <div class="icon">🔗</div>
-        <h2>URLを知っている人だけ</h2>
-        <p>推測できないランダムなURLを発行。いつでも新しいURLに切り替えて、古いURLを無効にできます。</p>
+        <h2>URL＋あなたの許可が必要</h2>
+        <p>推測できないランダムなURLを発行し、さらにあなたが「許可」した人にだけ映像を届けます。なりすましや通信の横取りも検知します。</p>
       </div>
       <div class="card feature">
         <div class="icon">👀</div>
@@ -49,6 +51,7 @@
       <ol>
         <li>「配信をはじめる」を押してカメラを許可する</li>
         <li>表示されたURLを、LINEなどで友だちや家族に送る</li>
+        <li>届いた見守りリクエストを「許可」する</li>
         <li>タイマーをスタートして勉強！</li>
       </ol>
       <p class="muted small">※ 映像は配信者と視聴者の間で直接（P2P）届きます。見守る人が多いと（目安: 5人以上）配信側の回線に負荷がかかります。</p>

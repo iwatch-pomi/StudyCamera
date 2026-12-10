@@ -1,7 +1,10 @@
-import { ICE_SERVERS, PEER_SERVER } from './config.js';
+import { ICE_SERVERS, FORCE_RELAY, PEER_SERVER } from './config.js';
 
-// 配信者の PeerJS ID の接頭辞
-const HOST_PREFIX = 'studycam-v1-';
+// 他サイトの iframe に埋め込まれて操作させられる（クリックジャッキング）のを防ぐ
+if (window.top !== window.self) {
+  document.documentElement.textContent = 'このページは埋め込み表示できません。';
+  throw new Error('StudyCamera: framed');
+}
 
 // 応援スタンプとして送れる絵文字
 export const REACTIONS = ['👏', '🔥', '💪', '📚', '☕', '👀'];
@@ -9,53 +12,25 @@ export const REACTIONS = ['👏', '🔥', '💪', '📚', '☕', '👀'];
 export const FOCUS_MIN = 25;
 export const BREAK_MIN = 5;
 
-/** 推測できないルームID（128bit を base32 で 26 文字）を生成する */
-export function generateRoomId() {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  let bits = 0;
-  let value = 0;
-  let out = '';
-  for (const b of bytes) {
-    value = (value << 8) | b;
-    bits += 8;
-    while (bits >= 5) {
-      out += alphabet[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) out += alphabet[(value << (5 - bits)) & 31];
-  return out;
-}
-
 export function isValidRoomId(id) {
   return typeof id === 'string' && /^[a-z2-7]{26}$/.test(id);
 }
 
-export function hostPeerId(roomId) {
-  return HOST_PREFIX + roomId;
-}
-
-/**
- * PeerJS のオプション。
- * テスト用に ?peerhost=localhost&peerport=9000 でシグナリングサーバーを差し替えられる。
- */
 export function peerOptions() {
-  const opts = { debug: 1, config: { iceServers: ICE_SERVERS }, ...PEER_SERVER };
-  const params = new URLSearchParams(location.search);
-  if (params.get('peerhost')) {
-    opts.host = params.get('peerhost');
-    opts.port = Number(params.get('peerport') || 9000);
-    opts.path = params.get('peerpath') || '/';
-    opts.secure = params.get('peersecure') === '1';
-  }
-  return opts;
+  return {
+    debug: 1,
+    config: {
+      iceServers: ICE_SERVERS,
+      iceTransportPolicy: FORCE_RELAY ? 'relay' : 'all',
+    },
+    ...PEER_SERVER,
+  };
 }
 
-/** 視聴用URL。ルームIDは # 以降に置くのでサーバーのログには残らない */
+/** 視聴用URL。ルームIDは # 以降に置くのでサーバーのログや LINE のリンクプレビューには送られない */
 export function watchUrl(roomId) {
   const url = new URL('watch.html', location.href);
-  url.search = location.search;
+  url.search = '';
   url.hash = roomId;
   return url.toString();
 }
@@ -70,13 +45,16 @@ export function formatDuration(ms) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-export function sanitizeName(name) {
-  const trimmed = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 20);
-  return trimmed || 'ゲスト';
-}
+// 制御文字・ゼロ幅文字・文字の向きを変える記号（表示の偽装に使われる）を取り除く
+const UNSAFE_CHARS = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u180E\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFF9-\uFFFB]/g;
 
 export function sanitizeText(text, max = 60) {
-  return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  if (typeof text !== 'string') return '';
+  return text.slice(0, max * 4).replace(UNSAFE_CHARS, '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+export function sanitizeName(name) {
+  return sanitizeText(name, 20) || 'ゲスト';
 }
 
 /** 画面右下にトーストを出す */

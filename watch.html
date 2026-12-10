@@ -2,9 +2,10 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src https://0.peerjs.com wss://0.peerjs.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <meta name="referrer" content="no-referrer">
   <title>見守る | StudyCamera</title>
   <link rel="stylesheet" href="css/style.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👀</text></svg>">
@@ -19,7 +20,7 @@
     <!-- 名前入力 -->
     <section id="join" class="card setup" hidden>
       <h1>勉強を見守る</h1>
-      <p>あなたの名前は配信している人の画面に表示されます。<br>「見てるよ」が一番の応援になります。</p>
+      <p>あなたの名前は配信している人の画面に表示されます。<br>配信している人が許可すると見られるようになります。</p>
       <form id="join-form">
         <label class="field">
           <span>あなたの名前</span>
@@ -36,6 +37,7 @@
         <div id="waiting" class="waiting">
           <div class="spinner"></div>
           <p id="waiting-text">接続中…</p>
+          <p id="my-code-box" class="my-code" hidden>あなたの確認コード<br><strong id="my-code"></strong></p>
         </div>
         <button id="tap-to-play" class="tap-to-play" hidden>▶ タップして再生</button>
         <div class="stage-top">
@@ -71,10 +73,11 @@
     <section id="message" class="card setup" hidden>
       <h1 id="message-title"></h1>
       <p id="message-text"></p>
+      <button id="retry-btn" class="btn" hidden>もう一度つなぐ</button>
     </section>
   </main>
 
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR" crossorigin="anonymous"></script>
+  <script src="vendor/peerjs-1.5.4.min.js"></script>
   <script type="module" src="js/watch.js"></script>
 </body>
 </html>
